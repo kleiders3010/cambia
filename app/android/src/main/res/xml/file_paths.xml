@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Converted files waiting to be saved or shared; nothing else is ever handed to another app. -->
+<!-- Converted files waiting to be saved or shared (filesDir/out: kept until the next conversion, UX review U-C8);
+     nothing else is ever handed to another app. -->
 <paths>
-    <cache-path name="out" path="out/" />
+    <files-path name="out" path="out/" />
 </paths>

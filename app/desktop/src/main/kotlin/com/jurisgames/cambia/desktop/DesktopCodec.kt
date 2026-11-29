@@ -22,31 +22,58 @@ import javax.imageio.IIOImage
 import javax.imageio.ImageIO
 import javax.imageio.ImageWriteParam
 
-/** ImageIO (with TwelveMonkeys for WebP) and PDFBox, on this computer only. HEIC/AVIF: not on Windows (said on screen). */
+/** ImageIO (with TwelveMonkeys for WebP; the JDK's own TIFF reader) and PDFBox, on this computer only. HEIC/AVIF: not
+ *  on Windows: the screen and the store say so (UX review U-C2). */
 class DesktopCodec : Codec<BufferedImage> {
-    override val reads: Set<Kind> = setOf(Kind.JPG, Kind.PNG, Kind.WEBP, Kind.GIF, Kind.BMP, Kind.PDF)
+    override val reads: Set<Kind> = setOf(Kind.JPG, Kind.PNG, Kind.WEBP, Kind.GIF, Kind.BMP, Kind.TIFF, Kind.PDF)
     override val writes: Set<Fmt> = buildSet {
         add(Fmt.JPG); add(Fmt.PNG); add(Fmt.PDF)
         if (ImageIO.getImageWritersByMIMEType("image/webp").hasNext()) add(Fmt.WEBP)
     }
 
-    override fun pictures(src: Src, maxSide: Int, each: (BufferedImage) -> Unit) {
+    override fun pictures(src: Src, maxSide: Int, count: (Int) -> Unit, each: (BufferedImage) -> Unit) {
         val f = src.handle as File
-        if (src.kind == Kind.PDF) return pdfPages(f, maxSide, each)
-        val img = try { ImageIO.read(f) } catch (e: Exception) { null } ?: throw Unreadable()
+        if (src.kind == Kind.PDF) return pdfPages(f, maxSide, count, each)
+        val img = try { read(f, maxSide) } catch (e: Exception) { null } ?: throw Unreadable()
         val turned = if (src.kind == Kind.JPG) upright(img, f.inputStream().use { exifOrientation(it.readNBytes(256 * 1024)) }) else img
         each(scaled(turned, maxSide))
     }
 
-    private fun pdfPages(f: File, maxSide: Int, each: (BufferedImage) -> Unit) {
+    /** The picture, read at a fraction of its size when a smaller size is asked (a 150 MP panorama at "Small" no longer
+     *  needs 600 MB first: U-C13); the exact size comes after, in [scaled]. */
+    fun read(f: File, maxSide: Int): BufferedImage? {
+        ImageIO.createImageInputStream(f).use { iis ->
+            iis ?: return null
+            val reader = ImageIO.getImageReaders(iis).asSequence().firstOrNull() ?: return null
+            try {
+                reader.input = iis
+                val param = reader.defaultReadParam
+                if (maxSide > 0) {
+                    val step = maxOf(reader.getWidth(0), reader.getHeight(0)) / maxSide
+                    if (step >= 2) param.setSourceSubsampling(step, step, 0, 0)
+                }
+                return reader.read(0, param)
+            } finally {
+                reader.dispose()
+            }
+        }
+    }
+
+    private fun pdfPages(f: File, maxSide: Int, count: (Int) -> Unit, each: (BufferedImage) -> Unit) {
         val doc = try { Loader.loadPDF(f) } catch (e: InvalidPasswordException) { throw Locked() } catch (e: Exception) { throw Unreadable() }
         doc.use { d ->
             if (d.isEncrypted && !d.currentAccessPermission.canExtractContent()) throw Locked()
             if (d.numberOfPages == 0) throw Unreadable()
             val r = PDFRenderer(d)
+            count(d.numberOfPages)
+            val side = if (maxSide > 0) maxSide else 4000
             for (i in 0 until d.numberOfPages) {
-                val page = r.renderImageWithDPI(i, PDF_DPI.toFloat(), ImageType.RGB)
-                each(scaled(page, if (maxSide > 0) maxSide else 4000))
+                // rendered no bigger than needed: an A0 poster at 200 DPI was 6600 x 9400 before shrinking (U-C13)
+                val box = d.getPage(i).mediaBox
+                val longest = maxOf(box.width, box.height).coerceAtLeast(1f)
+                val dpi = minOf(PDF_DPI.toFloat(), side * 72f / longest).coerceAtLeast(9f)
+                val page = r.renderImageWithDPI(i, dpi, ImageType.RGB)
+                each(scaled(page, side))
             }
         }
     }
@@ -91,6 +118,17 @@ class DesktopCodec : Codec<BufferedImage> {
         }
         return out
     }
+
+    /** A list row's picture, about 144 px (UX review U-C1); a PDF shows its first page; null when it can't be read. */
+    fun thumb(f: File, kind: Kind): BufferedImage? = runCatching {
+        if (kind == Kind.PDF) Loader.loadPDF(f).use { d ->
+            if (d.numberOfPages == 0) return null
+            val box = d.getPage(0).mediaBox
+            scaled(PDFRenderer(d).renderImageWithDPI(0, 144f * 72f / maxOf(box.width, box.height).coerceAtLeast(1f), ImageType.RGB), 144)
+        } else if (kind in reads) read(f, 144)?.let { img ->
+            scaled(if (kind == Kind.JPG) upright(img, f.inputStream().use { exifOrientation(it.readNBytes(256 * 1024)) }) else img, 144)
+        } else null
+    }.getOrNull()
 
     override fun width(p: BufferedImage) = p.width
     override fun height(p: BufferedImage) = p.height

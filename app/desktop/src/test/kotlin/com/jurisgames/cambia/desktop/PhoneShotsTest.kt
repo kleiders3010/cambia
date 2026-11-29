@@ -11,6 +11,7 @@ import com.jurisgames.cambia.core.Fmt
 import com.jurisgames.cambia.core.Kind
 import com.jurisgames.cambia.core.OutFile
 import com.jurisgames.cambia.core.Problem
+import com.jurisgames.cambia.core.Progress
 import com.jurisgames.cambia.core.Result
 import com.jurisgames.cambia.core.Src
 import com.jurisgames.cambia.ui.CambiaApp
@@ -42,14 +43,17 @@ class PhoneShotsTest {
         here = if (es) "este teléfono" else "this phone",
         reads = setOf(Kind.JPG, Kind.PNG, Kind.WEBP, Kind.GIF, Kind.BMP, Kind.HEIC, Kind.AVIF, Kind.PDF),
         writes = setOf(Fmt.JPG, Fmt.PNG, Fmt.WEBP, Fmt.PDF),
-        pick = { it(emptyList()) },
-        convert = { _, o, _, progress, _ ->
-            progress(converted.size, converted.size)
+        pick = {},
+        pickPhotos = {},
+        convert = { _, o, w, progress, _ ->
+            progress(Progress(converted.size, converted.size))
+            // a real kind of failure for the store picture: a PDF with a password (UX review U-C6: not "scan.tiff")
             Result(converted.map { n -> OutFile(File(work, "$n.${o.to.ext}").apply { writeBytes(ByteArray(900_000 + n.length * 37_000)) }, "$n.${o.to.ext}", o.to.mime) },
-                if (converted.size > 3) listOf(Problem("scan.tiff", if (es) "Este archivo está dañado o no es una imagen ni un PDF." else "This file is damaged or isn't a picture or PDF.")) else emptyList())
+                if (converted.size > 3) listOf(Problem(if (es) "formulario.pdf" else "form.pdf", w.locked)) else emptyList())
         },
         save = { _, done -> done(null) },
         share = { null },
+        emptyHint = com.jurisgames.cambia.ui.tr("Or share photos to Cambia from your gallery. Saved files go to Downloads/Cambia."),
     )
 
     private fun flow(w: Int, h: Int, fit: Boolean) = runDesktopComposeUiTest(width = w, height = h) {
@@ -84,7 +88,7 @@ class PhoneShotsTest {
         waitTag("pick")
         shot("1-start")
         // five iPhone photos shared from the gallery
-        Incoming.srcs = photos.mapIndexed { i, n -> Src("$n.HEIC", 2_400_000L + i * 310_000L, Kind.HEIC, n) }
+        Incoming.offer(photos.mapIndexed { i, n -> Src("$n.HEIC", 2_400_000L + i * 310_000L, Kind.HEIC, n) })
         waitTag("convert")
         shot("2-files")
         onAllNodes(hasTestTag("to-pdf"))[0].performClick()

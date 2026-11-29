@@ -6,7 +6,7 @@ import java.io.OutputStream
 
 /** What a file really is, from its first bytes (never its name: "photo.jpg" is often a HEIC from an iPhone). */
 enum class Kind(val label: String) {
-    JPG("JPG"), PNG("PNG"), WEBP("WebP"), GIF("GIF"), BMP("BMP"), HEIC("HEIC"), AVIF("AVIF"), PDF("PDF"), OTHER("?");
+    JPG("JPG"), PNG("PNG"), WEBP("WebP"), GIF("GIF"), BMP("BMP"), HEIC("HEIC"), AVIF("AVIF"), TIFF("TIFF"), PDF("PDF"), OTHER("?");
 
     val isPicture get() = this != PDF && this != OTHER
 }
@@ -43,7 +43,29 @@ class OutFile(val file: File, val name: String, val mime: String)
 /** A file that could not be converted, and why, in the person's words. */
 class Problem(val name: String, val why: String)
 
-class Result(val files: List<OutFile>, val problems: List<Problem>)
+/**
+ * What a conversion made. [problems]: files that failed (red). [leftOut]: files left out on purpose, as the screen
+ * said before ("Already a PDF"; grey, UX review U-C19). [notes]: things to know about files that were made ("made
+ * smaller to fit", "has 12 of 40 pages: stopped"). [notDone]: files never started because the person pressed Stop
+ * (U-C5), so "Convert the rest" can pick them up.
+ */
+class Result(
+    val files: List<OutFile>,
+    val problems: List<Problem>,
+    val leftOut: List<Problem> = emptyList(),
+    val notes: List<Problem> = emptyList(),
+    val notDone: List<Src> = emptyList(),
+    val stopped: Boolean = false,
+)
+
+/** Where a conversion is: file [file] of [files] (1-based), and page [page] of [pages] inside it (0 = no pages). */
+data class Progress(val file: Int, val files: Int, val page: Int = 0, val pages: Int = 0) {
+    /** 0..1 for the bar: whole files done plus the share of pages done in this one (UX review U-C4). */
+    val fraction: Float get() = if (files <= 0) 0f else ((file - 1).coerceAtLeast(0) + if (pages > 0) page / pages.toFloat() else 0f) / files
+}
+
+/** Thrown inside a picture loop when the person pressed Stop (checked before every page, not only every file). */
+class Stopped : Exception("stopped")
 
 /** The file can't be read as what it claims to be (damaged, or a kind this device can't open). */
 class Unreadable(msg: String = "unreadable") : Exception(msg)
@@ -60,8 +82,12 @@ interface Codec<P> {
     val writes: Set<Fmt>
 
     /** Each picture of [src] upright (EXIF rotation applied), no longer than [maxSide] on its longest side (0 = as
-     *  is); a PDF gives its pages at [PDF_DPI]. Each picture is freed after [each] returns. */
-    fun pictures(src: Src, maxSide: Int, each: (P) -> Unit)
+     *  is); a PDF gives its pages at [PDF_DPI]. [count] hears how many pictures will come (a PDF's page count) before
+     *  the first. Each picture is freed after [each] returns. */
+    fun pictures(src: Src, maxSide: Int, count: (Int) -> Unit = {}, each: (P) -> Unit)
+
+    /** True when the last [pictures] call had to make a picture smaller than asked so it fits in memory. */
+    val shrunk: Boolean get() = false
 
     fun width(p: P): Int
     fun height(p: P): Int
@@ -82,6 +108,8 @@ fun kindOf(head: ByteArray): Kind {
         at(0, "GIF8") -> Kind.GIF
         at(0, "BM") && head.size >= 14 -> Kind.BMP
         at(0, "%PDF") -> Kind.PDF
+        // TIFF (scanners; also DNG raw photos): a real picture, named as such, never "damaged" (UX review U-C6)
+        (b(0) == 0x49 && b(1) == 0x49 && b(2) == 0x2A && b(3) == 0) || (b(0) == 0x4D && b(1) == 0x4D && b(2) == 0 && b(3) == 0x2A) -> Kind.TIFF
         at(4, "ftyp") -> when {
             listOf("avif", "avis").any { at(8, it) } -> Kind.AVIF
             listOf("heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1").any { at(8, it) } -> Kind.HEIC
@@ -94,6 +122,9 @@ fun kindOf(head: ByteArray): Kind {
 fun kindOf(input: InputStream): Kind = input.use { kindOf(it.readNBytes(32)) }
 
 /** The name without its extension ("IMG_1234.HEIC" -> "IMG_1234"); a name that is only an extension stays. */
+/** Page [n] of [pages] with zeros in front, so "page 02" sorts before "page 10" in a file manager (U-C16). */
+fun pageNo(n: Int, pages: Int): String = n.toString().padStart(maxOf(1, pages).toString().length, '0')
+
 fun baseName(name: String): String {
     val n = name.substringAfterLast('/').substringAfterLast('\\').trim()
     val dot = n.lastIndexOf('.')

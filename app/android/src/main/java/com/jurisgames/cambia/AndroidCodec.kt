@@ -31,9 +31,14 @@ class AndroidCodec(private val resolver: ContentResolver, private val cache: Fil
     /** Pictures bigger than this many pixels are drawn smaller (a 200 MP photo would not fit in memory). */
     private val maxPixels = 48_000_000L
 
-    override fun pictures(src: Src, maxSide: Int, each: (Bitmap) -> Unit) {
+    /** The last picture was made smaller than asked to fit in memory: the results say so (UX review U-C13). */
+    override var shrunk = false
+        private set
+
+    override fun pictures(src: Src, maxSide: Int, count: (Int) -> Unit, each: (Bitmap) -> Unit) {
         val uri = src.handle as Uri
-        if (src.kind == Kind.PDF) return pdfPages(uri, maxSide, each)
+        shrunk = false
+        if (src.kind == Kind.PDF) return pdfPages(uri, maxSide, count, each)
         val bmp = try {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, uri)) { d, info, _ ->
                 d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
@@ -42,6 +47,7 @@ class AndroidCodec(private val resolver: ContentResolver, private val cache: Fil
                 if (w.toLong() * h > maxPixels) {
                     val s = Math.sqrt(maxPixels.toDouble() / (w.toLong() * h))
                     w = (w * s).toInt().coerceAtLeast(1); h = (h * s).toInt().coerceAtLeast(1)
+                    shrunk = true
                 }
                 if (w != info.size.width || h != info.size.height) d.setTargetSize(w, h)
             }
@@ -53,7 +59,7 @@ class AndroidCodec(private val resolver: ContentResolver, private val cache: Fil
         try { each(bmp) } finally { bmp.recycle() }
     }
 
-    private fun pdfPages(uri: Uri, maxSide: Int, each: (Bitmap) -> Unit) {
+    private fun pdfPages(uri: Uri, maxSide: Int, count: (Int) -> Unit, each: (Bitmap) -> Unit) {
         // PdfRenderer needs a seekable file: a provider's stream may not be one, so a copy goes to the cache first
         val tmp = File(cache, "in.pdf")
         try {
@@ -62,6 +68,7 @@ class AndroidCodec(private val resolver: ContentResolver, private val cache: Fil
             val renderer = try { PdfRenderer(pfd) } catch (e: SecurityException) { pfd.close(); throw Locked() } catch (e: Exception) { pfd.close(); throw Unreadable() }
             renderer.use { r ->
                 if (r.pageCount == 0) throw Unreadable()
+                count(r.pageCount)
                 for (i in 0 until r.pageCount) {
                     r.openPage(i).use { page ->
                         // points are 1/72 inch: PDF_DPI unless a smaller size was asked for

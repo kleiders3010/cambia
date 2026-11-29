@@ -23,7 +23,7 @@ import javax.imageio.ImageIO
 class ConvertTest {
     private val dir = Files.createTempDirectory("cambia-test").toFile()
     private val codec = DesktopCodec()
-    private val words = Words("Pictures 2026-11-29", { n, i -> "$n page $i" }, "unreadable", { "can't ${it.label}" }, "locked", "already pdf", "too big")
+    private val words = Words("Pictures 2026-11-29", { n, i -> "$n page $i" }, "unreadable", "unknown", { "can't ${it.label}" }, "locked", "already pdf", "too big", "too big here", "shrunk", { n, a -> "pdf $n/$a" }, { n, a -> "pages $n/$a" })
 
     private fun png(name: String, w: Int, h: Int, alpha: Boolean = false): File {
         val img = BufferedImage(w, h, if (alpha) BufferedImage.TYPE_INT_ARGB else BufferedImage.TYPE_INT_RGB)
@@ -111,7 +111,64 @@ class ConvertTest {
         val heic = File(dir, "IMG.heic").also { it.writeBytes(byteArrayOf(0, 0, 0, 24) + "ftypheic".toByteArray() + ByteArray(40)) }
         val r = convert(codec, listOfNotNull(srcOf(bad), srcOf(good), srcOf(heic)), Options(to = Fmt.JPG), File(dir, "out6"), words)
         check(r.files.map { it.name } == listOf("ok.jpg"))
-        check(r.problems.map { it.name to it.why } == listOf("notes.png" to "unreadable", "IMG.heic" to "can't HEIC")) { r.problems.map { it.name to it.why }.toString() }
+        check(r.problems.map { it.name to it.why } == listOf("notes.png" to "unknown", "IMG.heic" to "can't HEIC")) { r.problems.map { it.name to it.why }.toString() }
+    }
+
+    /** A PDF of [n] pages made from small pictures. */
+    private fun pdfOf(name: String, n: Int): File {
+        val pics = (1..n).map { png("$name-$it.png", 40, 60) }
+        val r = convert(codec, pics.mapNotNull(::srcOf), Options(to = Fmt.PDF), File(dir, "mk-$name"), words)
+        return File(dir, "$name.pdf").also { r.files.single().file.copyTo(it, overwrite = true) }
+    }
+
+    @Test
+    fun aTiffIsAPictureNotADamagedFile() {
+        // UX review 2026-11-29 U-C6: a scanner's TIFF was called "damaged or isn't a picture"
+        val img = BufferedImage(30, 20, BufferedImage.TYPE_INT_RGB)
+        val f = File(dir, "scan.tiff").also { check(ImageIO.write(img, "tiff", it)) { "the JDK writes TIFF" } }
+        check(kindOf(f.readBytes()) == Kind.TIFF) // pinned: II*0 / MM0* is TIFF
+        val r = convert(codec, listOf(srcOf(f)!!), Options(to = Fmt.JPG), File(dir, "out7"), words)
+        check(r.files.map { it.name } == listOf("scan.jpg") && r.problems.isEmpty()) { r.problems.map { it.why }.toString() } // pinned: Windows reads TIFF
+    }
+
+    @Test
+    fun pageNamesSortInOrder() {
+        // U-C16: "page 10" sorted before "page 2"
+        val pdf = pdfOf("doc", 12)
+        val r = convert(codec, listOf(srcOf(pdf)!!), Options(to = Fmt.JPG, size = Size.SMALL), File(dir, "out8"), words)
+        val names = r.files.map { it.name }
+        check(names.first() == "doc page 01.jpg" && names.last() == "doc page 12.jpg") { names.toString() } // pinned: zeros to the page count's width
+        check(names == names.sorted()) { names.toString() }
+    }
+
+    @Test
+    fun stopInsideAPdfKeepsThePagesAndSaysWhatIsLeft() {
+        // U-C4/U-C5: Stop waited for the whole PDF, and files never started were not mentioned
+        val pdf = pdfOf("long", 6)
+        val other = png("after.png", 10, 10)
+        var pages = 0
+        val seen = mutableListOf<com.jurisgames.cambia.core.Progress>()
+        val r = convert(codec, listOfNotNull(srcOf(pdf), srcOf(other)), Options(to = Fmt.PNG), File(dir, "out9"), words, progress = { seen += it; pages = it.page }, stop = { pages >= 2 })
+        check(r.files.size == 2) { r.files.map { it.name }.toString() } // pinned: stopped after page 2 of 6
+        check(r.stopped && r.notDone.map { it.name } == listOf("after.png")) { r.notDone.map { it.name }.toString() }
+        check(r.notes.single().why == "pages 2/6") { r.notes.map { it.why }.toString() } // pinned: a stopped PDF says pages made of pages
+        check(seen.any { it.pages == 6 && it.page == 1 }) { "per-page progress: $seen" }
+    }
+
+    @Test
+    fun pdfsLeftOutOfANewPdfAreNotFailures() {
+        // U-C19: they were in red under "not converted"
+        val pdf = pdfOf("old", 1)
+        val r = convert(codec, listOfNotNull(srcOf(pdf), srcOf(png("p1.png", 10, 10)), srcOf(png("p2.png", 10, 10))), Options(to = Fmt.PDF), File(dir, "out10"), words)
+        check(r.problems.isEmpty() && r.leftOut.map { it.name } == listOf("old.pdf")) { r.problems.map { it.name }.toString() }
+    }
+
+    @Test
+    fun aBigPictureIsReadSmallWhenASmallSizeIsAsked() {
+        // U-C13: the full picture was read before shrinking, so "try a smaller size" could not help
+        val big = png("wide.png", 4000, 1000)
+        val img = codec.read(big, 800)!!
+        check(img.width in 800..1999) { "read at a fraction: ${img.width}" } // pinned: subsampled read
     }
 
     @Test
