@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
             share = ::share,
             openPrivacy = { browse("https://apps.jurisgames.com/privacy/#cambia") },
             openSource = { browse("https://github.com/kleiders3010/cambia") },
+            sendFeedback = { sendFeedback() },
             thumb = { s -> thumb(s, codec.reads) },
             lastResults = { lastResults() },
             discard = { outDir.listFiles()?.forEach { it.delete() } },
@@ -112,6 +113,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         incoming(intent)
+    }
+
+    /** An email draft in the person's email app (Cambia has no network); no email app: the issues page. */
+    private fun sendFeedback() {
+        val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
+        val uri = Uri.parse(com.jurisgames.cambia.ui.Feedback.mailto(version, "Android " + Build.VERSION.RELEASE))
+        runCatching { startActivity(Intent(Intent.ACTION_SENDTO, uri)) }.onFailure { browse(com.jurisgames.cambia.ui.Feedback.ISSUES) }
     }
 
     private fun browse(url: String) {

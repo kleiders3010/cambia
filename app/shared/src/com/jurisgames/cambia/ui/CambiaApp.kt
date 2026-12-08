@@ -105,6 +105,8 @@ class Env(
     val shareLabel: String = tr("Share"),
     /** Opens our privacy page in the browser (the app itself has no network). */
     val openPrivacy: (() -> Unit)? = null,
+    /** "Send feedback": an email draft to hello@jurisgames.com (the app has no network; [Feedback]). */
+    val sendFeedback: (() -> Unit)? = null,
     /** Opens the source code page in the browser (U-C18). */
     val openSource: (() -> Unit)? = null,
     /** A small picture of a file for its row (called off the main thread); null = the file's icon (U-C1). */
@@ -312,6 +314,8 @@ fun CambiaApp(env: Env, dark: Boolean = false, session: Session = remember { Ses
                         }, modifier = Modifier.testTag("sort"))
                         if (picked.isNotEmpty() && running == null) DropdownMenuItem(text = { Text(tr("Clear the list")) }, onClick = { menu = false; more(null) }, modifier = Modifier.testTag("clear"))
                         env.changeFolder?.let { change -> DropdownMenuItem(text = { Text(tr("Change the save folder")) }, onClick = { menu = false; change() }) }
+                        // in the main menu itself (Kleider, 2026-11-21: "Make sure users always have an easy way to give feedback or report bugs on ALL our apps")
+                        env.sendFeedback?.let { send -> DropdownMenuItem(text = { Text(tr("Send feedback")) }, onClick = { menu = false; send() }, modifier = Modifier.testTag("feedbackMenu")) }
                     }
                 }
             }

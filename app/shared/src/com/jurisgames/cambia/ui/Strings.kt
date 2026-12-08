@@ -139,4 +139,7 @@ val ES: Map<String, String> = mapOf(
     "Show folder" to "Ver carpeta",
     "Show in Files" to "Ver en Archivos",
     "Save here" to "Guardar acá",
+    "Send feedback" to "Enviar comentarios",
+    "Cambia feedback" to "Comentarios sobre Cambia",
+    "What happened, or what would make it better?" to "¿Qué pasó, o qué la haría mejor?",
 )

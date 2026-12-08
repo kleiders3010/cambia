@@ -28,6 +28,11 @@ back files with malware or scrape them for personal data. Cambia does the same c
 
 Build: `app/gradlew -p app :desktop:test` (tests), `:android:assembleRelease`, `:desktop:packageMsi`.
 
+## Problems or ideas
+
+In the app: menu, Send feedback (it opens an email draft in your email app; Cambia itself never goes online). If the
+app doesn't open at all, open an issue at https://github.com/kleiders3010/cambia/issues or email hello@jurisgames.com.
+
 ## License
 
 Apache-2.0. Icons from Google's Material Icons (Apache-2.0). Libraries: Apache-2.0 (PDFBox, webp-imageio, AndroidX,

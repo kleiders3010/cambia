@@ -126,6 +126,12 @@ fun main(args: Array<String>) {
         shareLabel = tr("Copy"),
         openPrivacy = { runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI("https://apps.jurisgames.com/privacy/#cambia")) } },
         openSource = { runCatching { java.awt.Desktop.getDesktop().browse(java.net.URI("https://github.com/kleiders3010/cambia")) } },
+        // an email draft in the person's email app (Cambia never goes online); no email app: the issues page
+        sendFeedback = {
+            val d = java.awt.Desktop.getDesktop()
+            val mail = com.jurisgames.cambia.ui.Feedback.mailto(System.getProperty("jpackage.app-version") ?: "dev", System.getProperty("os.name", "?"))
+            runCatching { d.mail(java.net.URI(mail)) }.onFailure { runCatching { d.browse(java.net.URI(com.jurisgames.cambia.ui.Feedback.ISSUES)) } }
+        },
         thumb = { s -> thumbOf(codec, s) },
         paste = {
             @Suppress("UNCHECKED_CAST")

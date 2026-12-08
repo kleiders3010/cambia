@@ -46,6 +46,20 @@ class UxFlowTest {
     private fun src(n: String, k: Kind = Kind.JPG) = Src(n, 1000L + n.length, k, n)
 
     @Test
+    fun sendFeedbackIsInTheMainMenuAndOpensAnEmailDraft() = runDesktopComposeUiTest(412, 860) {
+        // item 41 (2026-11-21, every app): Send feedback in the main menu. Cambia has no network, so it is an email draft.
+        var sent = 0
+        setContent { CambiaApp(env().let { e -> Env(e.here, e.reads, e.writes, e.pick, convert = e.convert, save = e.save, share = null, sendFeedback = { sent++ }) }) }
+        onNode(hasTestTag("menu")).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(hasTestTag("feedbackMenu")).fetchSemanticsNodes().isNotEmpty() }
+        onNode(hasTestTag("feedbackMenu")).performClick()
+        runOnIdle { check(sent == 1) { "Send feedback opens the draft" } } // pinned: item 41
+        val m = com.jurisgames.cambia.ui.Feedback.mailto("1.0.2", "Android 15")
+        check(m.startsWith("mailto:hello@jurisgames.com?subject=")) { m }
+        check(m.contains("Cambia%201.0.2%2C%20Android%2015")) { m } // version and system release only
+    }
+
+    @Test
     fun backFromResultsGoesToTheSameList() = runDesktopComposeUiTest(412, 860) {
         // U-C3: Back closed the app from the results
         val session = Session()
